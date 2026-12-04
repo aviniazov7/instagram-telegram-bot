@@ -41,6 +41,9 @@ def worker_request(url, key, payload=None):
     headers = {
         "X-InstaWatch-Key": key,
         "Accept": "application/json",
+        # Cloudflare's edge blocks the default Python-urllib UA (error 1010),
+        # so identify as a regular browser.
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     }
     data = None
     if payload is not None:
