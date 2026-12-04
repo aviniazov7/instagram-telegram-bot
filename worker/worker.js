@@ -18,6 +18,7 @@ const MENU_KEYBOARD = {
       { text: "➖ Remove profile", callback_data: "menu:remove" },
       { text: "📊 Status", callback_data: "menu:status" },
     ],
+    [{ text: "🕐 Last 5 posts", callback_data: "menu:last5" }],
     [{ text: "❓ Help", callback_data: "menu:help" }],
   ],
 };
@@ -29,7 +30,8 @@ const HELP_TEXT =
   "• I check Instagram every hour and forward new posts and reels here.\n" +
   "• /list — your watched profiles\n" +
   "• /remove — stop watching a profile\n" +
-  "• /status — bot status\n\n" +
+  "• /status — bot status\n" +
+  "• 🕐 Last 5 posts — resend the latest posts and reels from a profile\n\n" +
   "Note: stories need an Instagram login, so I watch posts and reels only.";
 
 async function tg(token, method, body) {
@@ -97,6 +99,7 @@ async function removeProfile(env, username) {
   if (kept.length === profiles.length) return `I wasn't watching @${username}.`;
   await saveProfiles(env, kept);
   await env.STATE.delete("seen:" + username);
+  await env.STATE.delete("latest:" + username);
   return `🗑️ Stopped watching @${username}.`;
 }
 
@@ -182,6 +185,21 @@ async function handleMessage(env, msg) {
   await send(MENU_TEXT, MENU_KEYBOARD);
 }
 
+async function last5Text(env, username) {
+  const raw = await env.STATE.get("latest:" + username);
+  const items = raw ? JSON.parse(raw) : [];
+  if (!items.length) {
+    return `No posts saved yet for @${username} — they'll appear after the next hourly check.`;
+  }
+  const lines = [`🕐 Last ${Math.min(5, items.length)} posts from @${username}:`];
+  items.slice(0, 5).forEach((it, i) => {
+    const icon = it.type === "video" ? "🎬" : "📸";
+    const caption = (it.caption || "").slice(0, 100);
+    lines.push(`\n${i + 1}. ${icon} https://www.instagram.com/p/${it.shortcode}/` + (caption ? `\n${caption}` : ""));
+  });
+  return lines.join("\n");
+}
+
 async function handleCallback(env, query) {
   const chatId = query.message.chat.id;
   const messageId = query.message.message_id;
@@ -239,6 +257,29 @@ async function handleCallback(env, query) {
     await edit(await removeProfile(env, username), { inline_keyboard: backRow });
     return;
   }
+  if (data === "menu:last5") {
+    const profiles = await getProfiles(env);
+    if (!profiles.length) {
+      await edit("You're not watching any profiles yet.", { inline_keyboard: backRow });
+      return;
+    }
+    if (profiles.length === 1) {
+      await edit(await last5Text(env, profiles[0].username), { inline_keyboard: backRow });
+      return;
+    }
+    await edit("Whose last posts do you want to see?", {
+      inline_keyboard: [
+        ...profiles.map((p) => [{ text: `🕐 @${p.username}`, callback_data: `last5:${p.username}` }]),
+        [{ text: "⬅️ Back to menu", callback_data: "menu:main" }],
+      ],
+    });
+    return;
+  }
+  if (data.startsWith("last5:")) {
+    const username = data.slice("last5:".length);
+    await edit(await last5Text(env, username), { inline_keyboard: backRow });
+    return;
+  }
 }
 
 async function handleReport(env, body) {
@@ -248,6 +289,11 @@ async function handleReport(env, body) {
   let baselined = 0;
   for (const p of body.profiles || []) {
     const username = p.username;
+    // Store the latest items as received (newest first) for the "Last 5" button.
+    const latest = (p.items || []).slice(0, 12);
+    if (latest.length) {
+      await env.STATE.put("latest:" + username, JSON.stringify(latest));
+    }
     const items = (p.items || []).slice().sort((a, b) => a.timestamp - b.timestamp);
     const seenRaw = await env.STATE.get("seen:" + username);
     if (!seenRaw) {
