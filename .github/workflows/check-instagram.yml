@@ -1,0 +1,22 @@
+name: Check Instagram
+
+on:
+  schedule:
+    - cron: "0 * * * *" # once an hour
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install instaloader
+      - name: Check Instagram
+        env:
+          WORKER_URL: https://instawatch.aviniazov7.workers.dev
+          WORKER_KEY: ${{ secrets.WORKER_KEY }}
+        run: python checker/checker.py
