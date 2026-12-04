@@ -1,103 +1,83 @@
 # Instagram → Telegram watcher bot
 
-בוט טלגרם עצמאי: שולחים לו קישור לפרופיל באינסטגרם, והוא שולח לצ'אט כל פוסט
-או רילס חדש שהפרופיל מעלה. רץ לבד ברקע, בלי קשר ל-Muse.
+A standalone Telegram bot: send it a link to an Instagram profile and it forwards every new post or reel that profile uploads to the chat. It runs on its own in the background, with no connection to Muse.
 
-## הארכיטקטורה הנוכחית
+## Current architecture
 
-שני חלקים, שניהם בחינם:
+Two parts, both free:
 
-1. **Cloudflare Worker — `instawatch`** (הקוד ב-`worker/worker.js`)
-   - מקבל את ההודעות מהבוט בטלגרם (webhook) ומציג תפריט עם כפתורים:
-     הוספת פרופיל, רשימת פרופילים, מחיקת פרופיל, סטטוס, עזרה.
-   - כפתור 🕐 Last 5 posts שולח שוב את 5 הפוסטים והרילס האחרונים של פרופיל במעקב (פוסטים ורילס בלבד, בלי סטוריז).
-   - שומר את רשימת הפרופילים והמצב ב-KV (ה-binding נקרא `STATE`).
-   - מקבל דיווחים מ-GitHub Actions ושולח את הפוסטים החדשים לטלגרם.
-   - כתובת ה-Worker: `https://instawatch.aviniazov7.workers.dev`
-   - סודות של ה-Worker (לא בקוד!):
-     - `TELEGRAM_TOKEN` — הטוקן של הבוט מ-BotFather.
-     - `WORKER_KEY` — מפתח משותף כלשהו (מחרוזת אקראית), שמגן על
-       ה-endpoints הפנימיים `/watchlist` ו-`/report`, ומשמש גם כ-secret
-       של ה-webhook בטלגרם.
+1. **Cloudflare Worker — `instawatch`** (code in `worker/worker.js`)
+   - Receives messages from the Telegram bot (webhook) and shows a menu with buttons: Add profile, My profiles, Remove profile, Status, Help.
+   - The 🕐 Last 5 posts button resends the 5 latest posts and reels of a watched profile (posts and reels only, no stories).
+   - Stores the profile list and state in KV (the binding is named `STATE`).
+   - Receives reports from GitHub Actions and sends the new posts to Telegram.
+   - Worker URL: `https://instawatch.aviniazov7.workers.dev`
+   - Worker secrets (never in code!):
+     - `TELEGRAM_TOKEN` — the bot token from BotFather.
+     - `WORKER_KEY` — any shared secret (a random string) that protects the internal `/watchlist` and `/report` endpoints and is also used as the Telegram webhook secret.
 
-2. **GitHub Actions — בדיקת אינסטגרם פעם בשעה** (`.github/workflows/check-instagram.yml`)
-   - רץ כל שעה (`cron: "0 * * * *"`, ואפשר גם להפעיל ידנית מלשונית Actions).
-   - מביא מה-Worker את רשימת הפרופילים, בודק כל פרופיל באינסטגרם
-     (אנונימי, עם instaloader, בלי להוריד כלום), ומדווח ל-Worker
-     על 12 הפוסטים האחרונים של כל פרופיל.
-   - צריך secret ברמת הריפו: `WORKER_KEY` — אותו ערך כמו ב-Worker.
-   - למה לא מה-Worker ישירות? אינסטגרם חוסמת (429) בקשות מרשת
-     קלאודפלר, אז הבדיקה עצמה רצה מ-GitHub Actions.
+2. **GitHub Actions — Instagram check once an hour** (`.github/workflows/check-instagram.yml`)
+   - Runs every hour (`cron: "0 * * * *"`; can also be triggered manually from the Actions tab).
+   - Fetches the profile list from the Worker, checks each profile on Instagram (anonymously, with instaloader, downloading nothing), and reports the 12 latest posts of each profile to the Worker.
+   - Needs a repository secret: `WORKER_KEY` — the same value as in the Worker.
+   - Why not directly from the Worker? Instagram blocks (429) requests from Cloudflare's network, so the check itself runs from GitHub Actions.
+   - The checker sends a browser User-Agent header: Cloudflare's edge blocks Python's default urllib User-Agent with error 1010.
 
-### הקמה
+### Setup
 
-1. בטלגרם: פתח את @BotFather → ‎/newbot‎ → תן שם → קבל טוקן.
-2. ב-Cloudflare: צור Worker בשם `instawatch` מהקוד ב-`worker/worker.js`,
-   צור KV namespace וקשר אותו כ-binding בשם `STATE`, והפעל את ה-workers.dev.
-3. ב-Worker, הוסף שני secrets:
-   - `TELEGRAM_TOKEN` — הטוקן מ-BotFather.
-   - `WORKER_KEY` — מחרוזת אקראית שתבחר.
-4. בגיטהאב (הריפו הזה): Settings → Secrets and variables → Actions →
-   New repository secret בשם `WORKER_KEY`, עם אותו ערך כמו ב-Worker.
-5. חבר את ה-webhook של טלגרם ל-Worker — פתח בדפדפן (החלף את `<TOKEN>`
-   ואת `<WORKER_KEY>` בערכים האמיתיים):
+1. On Telegram: open @BotFather → `/newbot` → give it a name → get the token.
+2. On Cloudflare: create a Worker named `instawatch` from the code in `worker/worker.js`, create a KV namespace and bind it as `STATE`, and enable workers.dev.
+3. In the Worker, add two secrets:
+   - `TELEGRAM_TOKEN` — the token from BotFather.
+   - `WORKER_KEY` — any random string you choose.
+4. In GitHub (this repo): Settings → Secrets and variables → Actions → New repository secret named `WORKER_KEY`, with the same value as in the Worker.
+5. Connect the Telegram webhook to the Worker — open in a browser (replace `<TOKEN>` and `<WORKER_KEY>` with the real values):
    `https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://instawatch.aviniazov7.workers.dev/webhook&secret_token=<WORKER_KEY>`
-6. שלח `/start` לבוט, הוסף פרופיל עם ➕ Add profile, והבדיקה השעתית
-   תתחיל לשלוח פוסטים חדשים.
+6. Send `/start` to the bot, add a profile with ➕ Add profile, and the hourly check will start sending new posts.
 
-### הערות
+### Notes
 
-- פוסטים ורילס בלבד. **סטוריז דורשים חיבור לאינסטגרם**, אז הם לא במעקב.
-- כשמוסיפים פרופיל, הבדיקה הראשונה מצלמת את המצב הנוכחי בשקט —
-  רק דברים חדשים מאותו רגע יישלחו, לא כל ההיסטוריה.
-- בכל בדיקה נשלחים עד 5 פריטים חדשים לפרופיל.
-- אין סודות בריפו: הטוקן רק כ-Worker secret, והמפתח המשותף רק
-  כ-Worker secret וכ-GitHub repo secret.
+- Posts and reels only. **Stories require an Instagram login**, so they are not watched.
+- When you add a profile, the first check quietly snapshots the current state — only new items from that moment on are sent, not the whole history.
+- Each check sends at most 5 new items per profile.
+- No secrets in the repo: the token lives only as a Worker secret, and the shared key only as a Worker secret and a GitHub repo secret.
 
-## הבוט הישן — פייתון מקומי (legacy, לא בשימוש)
+## The old bot — local Python (legacy, not in use)
 
-הגרסה הראשונה הייתה בוט פייתון שרץ על שרת (הקוד ב-`bot.py`).
-היא הוחלפה בארכיטקטורה שלמעלה, והקוד נשמר כאן רק לתיעוד.
+The first version was a Python bot running on a server (code in `bot.py`). It was replaced by the architecture above; the code is kept here for reference only.
 
-- הבוט בדק כל פרופיל במעקב כל `CHECK_INTERVAL_MINUTES` דקות (ברירת מחדל 10).
-- פוסט/רילס חדש → נשלח כמדיה עם קישור לפוסט.
-- סטורי חדש → נשלח כמדיה. **סטוריז דורשים חיבור לאינסטגרם** (ראו למטה).
-- כשמוסיפים פרופיל, הבוט מצלם את המצב הנוכחי — רק דברים חדשים מאותו רגע יישלחו,
-  לא כל ההיסטוריה.
+- The bot checked each watched profile every `CHECK_INTERVAL_MINUTES` minutes (default 10).
+- A new post/reel → sent as media with a link to the post.
+- A new story → sent as media. **Stories require an Instagram login** (see below).
+- When you add a profile, the bot snapshots the current state — only new items from that moment on are sent, not the whole history.
 
-### הקמה (legacy)
+### Setup (legacy)
 
-1. בטלגרם: פתח את @BotFather → ‎/newbot‎ → תן שם → קבל טוקן.
-2. `cp bot.env.example bot.env` ושים את הטוקן ב-`TELEGRAM_BOT_TOKEN`. `chmod 600 bot.env`.
+1. On Telegram: open @BotFather → `/newbot` → give it a name → get the token.
+2. `cp bot.env.example bot.env` and put the token in `TELEGRAM_BOT_TOKEN`. `chmod 600 bot.env`.
 3. `python3 -m venv venv && venv/bin/pip install -r requirements.txt`
-4. להפעלה רציפה: `keep-alive.sh` בודק שהבוט רץ ומדליק אותו אם הוא כבה.
-   להרצה ידנית: `./keep-alive.sh`. להשגחה קבועה, הוסיפו בדיקה חוזרת כל 5 דקות
-   (cron) שמריצה את `keep-alive.sh` — ככה הבוט חוזר גם אחרי הפעלה מחדש של השרת.
-   קובץ ה־systemd (`instagram-telegram-bot.service`) הוא אופציה נוספת למארח
-   לינוקס רגיל עם user bus זמין.
+4. To keep it running: `keep-alive.sh` checks that the bot is running and restarts it if it stopped. To run manually: `./keep-alive.sh`. For permanent supervision, add a recurring check every 5 minutes (cron) that runs `keep-alive.sh` — that way the bot comes back even after a server restart. The systemd file (`instagram-telegram-bot.service`) is another option for a regular Linux host with a user bus available.
 
-### סטוריז (אופציונלי, דורש חיבור)
+### Stories (optional, requires login)
 
-בלי חיבור, הבוט עוקב אחרי פוסטים ורילס של פרופילים ציבוריים בלבד.
-לסטוריז (וגם לפרופילים פרטיים שאתה עוקב אחריהם):
+Without a login, the bot only watches posts and reels of public profiles. For stories (and private profiles you follow):
 
 ```
 venv/bin/instaloader --login <your_instagram_username>
 ```
 
-ואז להוסיף ל-`bot.env`: `IG_SESSION_USER=<your_instagram_username>` ולהפעיל מחדש את השירות.
+Then add to `bot.env`: `IG_SESSION_USER=<your_instagram_username>` and restart the service.
 
-### פקודות בבוט (legacy)
+### Bot commands (legacy)
 
-- `/add <קישור או שם משתמש>` — להתחיל לעקוב (אפשר גם לשלוח קישור כהודעה רגילה)
-- `/list` — פרופילים במעקב
-- `/remove <שם משתמש>` — להפסיק לעקוב
-- `/status` — מתי נבדק בפעם האחרונה
-- `/help` — עזרה
+- `/add <link or username>` — start watching (you can also just send a link as a regular message)
+- `/list` — watched profiles
+- `/remove <username>` — stop watching
+- `/status` — when it was last checked
+- `/help` — help
 
-### מגבלות ששווה לדעת
+### Limitations worth knowing
 
-- אינסטגרם מגבילה בדיקות אנונימיות תכופות — אם היא חוסמת, הבוט מדלג על הסבב
-  ומנסה שוב בסבב הבא. חיבור עם חשבון אמין יותר.
-- פרופיל פרטי: רק אם החשבון המחובר עוקב אחריו ואושר.
-- הבוט שולח עד 5 פריטים חדשים לפרופיל בכל בדיקה.
+- Instagram rate-limits frequent anonymous checks — if it blocks, the bot skips that round and tries again in the next one. A logged-in account is more reliable.
+- Private profile: only if the logged-in account follows it and was approved.
+- The bot sends at most 5 new items per profile per check.
