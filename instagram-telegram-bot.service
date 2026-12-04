@@ -1,0 +1,15 @@
+[Unit]
+Description=Instagram watcher Telegram bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/hatch/workspace/instagram-telegram-bot
+EnvironmentFile=/home/hatch/workspace/instagram-telegram-bot/bot.env
+ExecStart=/home/hatch/workspace/instagram-telegram-bot/venv/bin/python /home/hatch/workspace/instagram-telegram-bot/bot.py
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

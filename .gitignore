@@ -1,0 +1,9 @@
+# Secrets - never commit
+bot.env
+state.json
+
+# Runtime
+venv/
+__pycache__/
+*.pyc
+*.tmp
