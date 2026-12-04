@@ -16,15 +16,11 @@
 1. בטלגרם: פתח את @BotFather → ‎/newbot‎ → תן שם → קבל טוקן.
 2. `cp bot.env.example bot.env` ושים את הטוקן ב-`TELEGRAM_BOT_TOKEN`. `chmod 600 bot.env`.
 3. `python3 -m venv venv && venv/bin/pip install -r requirements.txt`
-4. להפעלה כשירות (רץ תמיד, גם אחרי הפעלה מחדש):
-   ```
-   mkdir -p ~/.config/systemd/user
-   cp instagram-telegram-bot.service ~/.config/systemd/user/
-   systemctl --user daemon-reload
-   systemctl --user enable --now instagram-telegram-bot
-   systemctl --user status instagram-telegram-bot
-   ```
-   לוגים: `journalctl --user -u instagram-telegram-bot -f`
+4. להפעלה רציפה: `keep-alive.sh` בודק שהבוט רץ ומדליק אותו אם הוא כבה.
+   להרצה ידנית: `./keep-alive.sh`. להשגחה קבועה, הוסיפו בדיקה חוזרת כל 5 דקות
+   (cron) שמריצה את `keep-alive.sh` — ככה הבוט חוזר גם אחרי הפעלה מחדש של השרת.
+   קובץ ה־systemd (`instagram-telegram-bot.service`) הוא אופציה נוספת למארח
+   לינוקס רגיל עם user bus זמין.
 
 ## סטוריז (אופציונלי, דורש חיבור)
 
