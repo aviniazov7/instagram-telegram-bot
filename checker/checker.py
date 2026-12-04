@@ -55,6 +55,33 @@ def worker_request(url, key, payload=None):
         return json.loads(resp.read().decode("utf-8"))
 
 
+def post_media(post):
+    """Best downloadable media for a post: photo, video, or album.
+
+    Returns a dict the Worker can send to Telegram directly
+    (sendPhoto / sendVideo / sendMediaGroup), or None.
+    """
+    try:
+        if post.typename == "GraphSidecar":
+            items = []
+            for node in post.get_sidecar_nodes():
+                if node.is_video and node.video_url:
+                    items.append({"type": "video", "media": node.video_url})
+                elif node.display_url:
+                    items.append({"type": "photo", "media": node.display_url})
+            if items:
+                return {"kind": "album", "items": items[:10]}
+            return None
+        if post.is_video:
+            url = post.video_url
+            return {"kind": "video", "url": url} if url else None
+        if post.url:
+            return {"kind": "photo", "url": post.url}
+    except Exception:
+        return None
+    return None
+
+
 def fetch_profile_items(loader, username):
     """Return the latest posts of a public profile, newest first."""
     profile = instaloader.Profile.from_username(loader.context, username)
@@ -65,6 +92,7 @@ def fetch_profile_items(loader, username):
             "type": "video" if post.is_video else "photo",
             "caption": (post.caption or "")[:CAPTION_MAX_CHARS],
             "timestamp": int(post.date_utc.timestamp()),
+            "media": post_media(post),
         })
     return items
 

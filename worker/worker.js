@@ -185,19 +185,37 @@ async function handleMessage(env, msg) {
   await send(MENU_TEXT, MENU_KEYBOARD);
 }
 
-async function last5Text(env, username) {
-  const raw = await env.STATE.get("latest:" + username);
-  const items = raw ? JSON.parse(raw) : [];
-  if (!items.length) {
-    return `No posts saved yet for @${username} — they'll appear after the next hourly check.`;
+async function sendPostMessage(env, chatId, username, it, label) {
+  // Sends the actual post (photo / video / album) inline in Telegram.
+  // Falls back to a link message when Telegram cannot fetch the media.
+  const token = env.TELEGRAM_TOKEN;
+  const icon = it.type === "video" ? "🎬" : "📸";
+  const link = `https://www.instagram.com/p/${it.shortcode}/`;
+  const captionText = (it.caption || "").slice(0, 800);
+  const caption = `${icon} ${label} from @${username}\n${link}` + (captionText ? `\n\n${captionText}` : "");
+  const media = it.media || null;
+  const trySend = async (method, body) => {
+    const r = await tg(token, method, body);
+    return !!(r && r.ok);
+  };
+  if (media && media.kind === "video" && media.url) {
+    if (await trySend("sendVideo", { chat_id: chatId, video: media.url, caption })) return true;
+  } else if (media && media.kind === "photo" && media.url) {
+    if (await trySend("sendPhoto", { chat_id: chatId, photo: media.url, caption })) return true;
+  } else if (media && media.kind === "album" && media.items && media.items.length) {
+    const group = media.items.map((m, i) => ({
+      type: m.type,
+      media: m.media,
+      ...(i === 0 ? { caption } : {}),
+    }));
+    if (await trySend("sendMediaGroup", { chat_id: chatId, media: group })) return true;
   }
-  const lines = [`🕐 Last ${Math.min(5, items.length)} posts from @${username}:`];
-  items.slice(0, 5).forEach((it, i) => {
-    const icon = it.type === "video" ? "🎬" : "📸";
-    const caption = (it.caption || "").slice(0, 100);
-    lines.push(`\n${i + 1}. ${icon} https://www.instagram.com/p/${it.shortcode}/` + (caption ? `\n${caption}` : ""));
-  });
-  return lines.join("\n");
+  return await trySend("sendMessage", { chat_id: chatId, text: caption });
+}
+
+async function last5Items(env, username) {
+  const raw = await env.STATE.get("latest:" + username);
+  return raw ? JSON.parse(raw) : [];
 }
 
 async function handleCallback(env, query) {
@@ -264,7 +282,7 @@ async function handleCallback(env, query) {
       return;
     }
     if (profiles.length === 1) {
-      await edit(await last5Text(env, profiles[0].username), { inline_keyboard: backRow });
+      await sendLast5(env, chatId, messageId, profiles[0].username);
       return;
     }
     await edit("Whose last posts do you want to see?", {
@@ -277,8 +295,32 @@ async function handleCallback(env, query) {
   }
   if (data.startsWith("last5:")) {
     const username = data.slice("last5:".length);
-    await edit(await last5Text(env, username), { inline_keyboard: backRow });
+    await sendLast5(env, chatId, messageId, username);
     return;
+  }
+}
+
+async function sendLast5(env, chatId, messageId, username) {
+  const token = env.TELEGRAM_TOKEN;
+  const items = await last5Items(env, username);
+  if (!items.length) {
+    await tg(token, "editMessageText", {
+      chat_id: chatId,
+      message_id: messageId,
+      text: `No posts saved yet for @${username} — they'll appear after the next hourly check.`,
+      reply_markup: { inline_keyboard: [[{ text: "⬅️ Back to menu", callback_data: "menu:main" }]] },
+    });
+    return;
+  }
+  await tg(token, "editMessageText", {
+    chat_id: chatId,
+    message_id: messageId,
+    text: `🕐 Last ${Math.min(5, items.length)} posts from @${username}:`,
+    reply_markup: { inline_keyboard: [[{ text: "⬅️ Back to menu", callback_data: "menu:main" }]] },
+  });
+  const n = Math.min(5, items.length);
+  for (let i = 0; i < n; i++) {
+    await sendPostMessage(env, chatId, username, items[i], `Post ${i + 1} of ${n}`);
   }
 }
 
@@ -309,14 +351,8 @@ async function handleReport(env, body) {
     const fresh = items.filter((i) => !seen.has(i.shortcode)).slice(0, 5);
     for (const it of fresh) {
       if (owner && token) {
-        const icon = it.type === "video" ? "🎬" : "📸";
-        const caption = (it.caption || "").slice(0, 200);
-        const text =
-          `${icon} New ${it.type === "video" ? "reel" : "post"} from @${username}\n` +
-          `https://www.instagram.com/p/${it.shortcode}/` +
-          (caption ? `\n\n${caption}` : "");
-        await tg(token, "sendMessage", { chat_id: Number(owner), text });
-        forwarded++;
+        const label = it.type === "video" ? "New reel" : "New post";
+        if (await sendPostMessage(env, Number(owner), username, it, label)) forwarded++;
       }
     }
     const merged = [...new Set([...JSON.parse(seenRaw), ...items.map((i) => i.shortcode)])].slice(-30);
